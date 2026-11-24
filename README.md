@@ -20,7 +20,7 @@
 <p align="center">
   <img src="https://img.shields.io/github/stars/gbmomo/gemini-image-webapp?style=flat-square" alt="Stars">
   <img src="https://img.shields.io/github/forks/gbmomo/gemini-image-webapp?style=flat-square" alt="Forks">
-  <img src="https://img.shields.io/badge/Python-3.10%2B-blue.svg" alt="Python">
+  <img src="https://img.shields.io/badge/Python-3.11%2B-blue.svg" alt="Python">
   <img src="https://img.shields.io/badge/Flask-3.x-green.svg" alt="Flask">
   <img src="https://img.shields.io/badge/License-CC%20BY--NC--SA%204.0-lightgrey.svg" alt="License">
 </p>
@@ -53,14 +53,14 @@
 
 | 模型 ID | 界面名称 | 分辨率 | 思考强度 | 最大参考图数 | 支持比例 |
 |---|---|---:|---|---:|---|
+| `gemini-nano-banana-2.1` | Nano Banana 2.1（默认） | 1K、2K、4K | `minimal`、`medium`（默认）、`high` | 14 | 通用比例，另含 1:4、1:8、4:1、8:1 |
 | `gemini-3.1-flash-lite-image` | Nano Banana 2 Lite | 1K | `minimal`、`high` | 14 | 通用比例 |
 | `gemini-3.1-flash-image` | Nano Banana 2 | 512、1K、2K、4K | `minimal`、`high` | 14 | 通用比例，另含 1:4、1:8、4:1、8:1 |
 | `gemini-3-pro-image` | Nano Banana Pro | 1K、2K、4K | 自动，不可调整 | 14 | 通用比例 |
-| `gemini-2.5-flash-image` | Nano Banana | 1K | 不可调整 | 3 | 通用比例 |
 
 通用比例为：`1:1`、`2:3`、`3:2`、`3:4`、`4:3`、`4:5`、`5:4`、`9:16`、`16:9`、`21:9`。
 
-新会话在当前界面中默认使用后台选定的默认模型、`1K` 和 `1:1`；`auto` 比例仅为历史会话兼容保留。
+新会话使用配置的默认模型、`1K` 和 `1:1`，未配置模型时使用 Nano Banana 2.1。`auto` 比例仅为历史会话兼容保留。原版 Nano Banana（`gemini-2.5-flash-image`）仅供已锁定该模型的历史会话继续使用。
 
 参考图支持 PNG、JPEG、GIF、WEBP 和 ICO。默认限制为单张 10 MiB、单次请求合计 35 MiB、单张最多 4000 万像素；提示词最多 100000 个字符。这些大小限制可通过环境变量调整。API 响应包含多张图片时，当前实现只保存第一张，统一输出为 PNG，并生成 JPEG 缩略图。
 
@@ -81,7 +81,7 @@
 
 ## 快速开始
 
-要求 Python 3.10 或更高版本。
+要求 Python 3.11 或更高版本。
 
 ```bash
 git clone https://github.com/gbmomo/gemini-image-webapp.git
@@ -155,7 +155,7 @@ python app.py
 | `CREDENTIAL_ENCRYPTION_KEY` | 无 | 后台数据库凭据的独立 Fernet 密钥；使用后台 API/SMTP 设置时必须设置 |
 | `GEMINI_API_KEY` | 空 | Gemini API Key；也可在后台保存 |
 | `GEMINI_API_BASE_URL` | 空 | 自定义兼容端点；设置后环境变量模式使用 `custom` Provider |
-| `DEFAULT_MODEL` | `gemini-3.1-flash-image` | 默认模型，必须是上表中的模型 ID |
+| `DEFAULT_MODEL` | `gemini-nano-banana-2.1` | 默认模型，必须是上表中的模型 ID |
 | `FLASK_ENV` | `development` | 设为 `production` 时强制 HTTPS 并启用生产安全头 |
 | `FLASK_DEBUG` | `False` | Flask 调试模式；生产环境保持关闭 |
 
@@ -259,7 +259,7 @@ gunicorn -w 1 --threads 8 -b 127.0.0.1:5000 --timeout 360 app:app
 
 #### 2. 安装 Python 并创建虚拟环境
 
-进入宝塔的「网站」→「Python 项目」→「Python 环境管理」→「版本管理」，安装 Python 3.10 或更高版本。
+进入宝塔的「网站」→「Python 项目」→「Python 环境管理」→「版本管理」，安装 Python 3.11 或更高版本。
 
 <p align="center">
   <img src="Display pictures/BT/python版本安装界面.png" alt="宝塔 Python 版本安装界面" width="80%">

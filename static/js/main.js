@@ -2,6 +2,8 @@
  * Gemini 图像生成器 - 前端逻辑
  */
 
+const FALLBACK_DEFAULT_MODEL = 'gemini-nano-banana-2.1';
+
 // 状态管理
 const state = {
     currentSessionId: null,
@@ -9,9 +11,10 @@ const state = {
     referenceImages: [],  // 改为数组，支持多张
     selectedResolution: '1K',
     selectedAspectRatio: '1:1',
-    selectedThinkingLevel: 'minimal',
-    selectedModel: window.DEFAULT_MODEL || 'gemini-3.1-flash-image',  // 从后端环境变量读取默认模型
+    selectedThinkingLevel: null,
+    selectedModel: window.DEFAULT_MODEL || FALLBACK_DEFAULT_MODEL,
     models: [],
+    legacyModels: [],
     modelConfigAvailable: false,
     isGenerating: false,
     isSettingsLocked: false,  // 会话生成后锁定设置
@@ -22,11 +25,12 @@ const state = {
 };
 
 // 服务端暂时不可用时仍可渲染可选项；正常情况下价格和能力始终以 /api/models 为准。
+const EXTENDED_RATIOS = ['1:1', '1:4', '1:8', '2:3', '3:2', '3:4', '4:1', '4:3', '4:5', '5:4', '8:1', '9:16', '16:9', '21:9'];
 const FALLBACK_MODELS = [
+    { id: FALLBACK_DEFAULT_MODEL, name: 'Nano Banana 2.1', sizes: [{ id: '1K', credits: 1 }, { id: '2K', credits: 2 }, { id: '4K', credits: 4 }], ratios: EXTENDED_RATIOS, max_references: 14, thinking_levels: ['minimal', 'medium', 'high'], default_thinking_level: 'medium' },
     { id: 'gemini-3.1-flash-lite-image', name: 'Nano Banana 2 Lite', sizes: [{ id: '1K', credits: 1 }], ratios: ['1:1', '2:3', '3:2', '3:4', '4:3', '4:5', '5:4', '9:16', '16:9', '21:9'], max_references: 14, thinking_levels: ['minimal', 'high'], default_thinking_level: 'minimal' },
-    { id: 'gemini-3.1-flash-image', name: 'Nano Banana 2', sizes: [{ id: '512', credits: 1 }, { id: '1K', credits: 1 }, { id: '2K', credits: 2 }, { id: '4K', credits: 4 }], ratios: ['1:1', '1:4', '1:8', '2:3', '3:2', '3:4', '4:1', '4:3', '4:5', '5:4', '8:1', '9:16', '16:9', '21:9'], max_references: 14, thinking_levels: ['minimal', 'high'], default_thinking_level: 'minimal' },
-    { id: 'gemini-3-pro-image', name: 'Nano Banana Pro', sizes: [{ id: '1K', credits: 1 }, { id: '2K', credits: 2 }, { id: '4K', credits: 4 }], ratios: ['1:1', '2:3', '3:2', '3:4', '4:3', '4:5', '5:4', '9:16', '16:9', '21:9'], max_references: 14, thinking_levels: [], default_thinking_level: null },
-    { id: 'gemini-2.5-flash-image', name: 'Nano Banana', sizes: [{ id: '1K', credits: 1 }], ratios: ['1:1', '2:3', '3:2', '3:4', '4:3', '4:5', '5:4', '9:16', '16:9', '21:9'], max_references: 3, thinking_levels: [], default_thinking_level: null }
+    { id: 'gemini-3.1-flash-image', name: 'Nano Banana 2', sizes: [{ id: '512', credits: 1 }, { id: '1K', credits: 1 }, { id: '2K', credits: 2 }, { id: '4K', credits: 4 }], ratios: EXTENDED_RATIOS, max_references: 14, thinking_levels: ['minimal', 'high'], default_thinking_level: 'minimal' },
+    { id: 'gemini-3-pro-image', name: 'Nano Banana Pro', sizes: [{ id: '1K', credits: 1 }, { id: '2K', credits: 2 }, { id: '4K', credits: 4 }], ratios: ['1:1', '2:3', '3:2', '3:4', '4:3', '4:5', '5:4', '9:16', '16:9', '21:9'], max_references: 14, thinking_levels: [], default_thinking_level: null }
 ];
 
 // 会话数据缓存（避免重复加载，LRU 策略限制最多 50 个）
@@ -291,10 +295,11 @@ async function loadModelCapabilities() {
         state.modelConfigAvailable = true;
     } catch (error) {
         console.error('加载服务端模型配置失败，已使用内置选项：', error);
-        data = { models: FALLBACK_MODELS, default: 'gemini-3.1-flash-image' };
+        data = { models: FALLBACK_MODELS, default: FALLBACK_DEFAULT_MODEL };
         state.modelConfigAvailable = false;
     }
     state.models = data.models;
+    state.legacyModels = data.legacy_models || [];
     state.selectedModel = state.models.some(model => model.id === state.selectedModel)
         ? state.selectedModel : data.default;
     renderModelOptions();
@@ -312,7 +317,8 @@ function updateModelConfigStatus() {
 }
 
 function currentModel() {
-    return state.models.find(model => model.id === state.selectedModel);
+    return state.models.find(model => model.id === state.selectedModel)
+        || state.legacyModels.find(model => model.id === state.selectedModel);
 }
 
 function fillSelect(select, options, selected, label) {
@@ -322,8 +328,10 @@ function fillSelect(select, options, selected, label) {
 }
 
 function renderModelOptions() {
+    const legacyModel = state.legacyModels.find(model => model.id === state.selectedModel);
+    const models = legacyModel ? [legacyModel] : state.models;
     state.selectedModel = fillSelect(elements.modelSelect,
-        state.models.map(model => ({ id: model.id, label: model.name })), state.selectedModel);
+        models.map(model => ({ id: model.id, label: model.name })), state.selectedModel);
 }
 
 function refreshCapabilityOptions() {
@@ -339,9 +347,10 @@ function refreshCapabilityOptions() {
             elements.thinkingLevelSelect,
             thinkingLevels.map(level => ({
                 id: level,
-                label: I18n.t(level === 'high' ? 'thinking_high' : 'thinking_minimal')
+                label: I18n.t('thinking_' + level)
             })),
-            state.selectedThinkingLevel || model.default_thinking_level || 'minimal'
+            thinkingLevels.includes(state.selectedThinkingLevel)
+                ? state.selectedThinkingLevel : model.default_thinking_level
         );
         elements.thinkingLevelSelect.disabled = state.isSettingsLocked;
     } else {
@@ -903,6 +912,9 @@ function lockSettings() {
 
 function unlockSettings() {
     setSettingsLocked(false);
+    if (state.legacyModels.some(model => model.id === state.selectedModel)) {
+        resetSettingsToDefault();
+    }
 }
 
 function applyLockedSettings(settings) {
@@ -931,10 +943,10 @@ function resetSettingsToDefault() {
 
     // 重置纵横比为默认的 1:1
     state.selectedAspectRatio = '1:1';
-    state.selectedThinkingLevel = 'minimal';
+    state.selectedThinkingLevel = null;
 
     // 重置模型为默认值
-    const defaultModel = window.DEFAULT_MODEL || 'gemini-3.1-flash-image';
+    const defaultModel = window.DEFAULT_MODEL || FALLBACK_DEFAULT_MODEL;
     state.selectedModel = defaultModel;
     renderModelOptions();
     refreshCapabilityOptions();
@@ -1039,6 +1051,7 @@ function bindEvents() {
     elements.modelSelect.addEventListener('change', () => {
         if (state.isSettingsLocked) return showSettingsLockedModal();
         state.selectedModel = elements.modelSelect.value;
+        state.selectedThinkingLevel = null;
         refreshCapabilityOptions();
     });
     elements.resolutionSelect.addEventListener('change', () => {

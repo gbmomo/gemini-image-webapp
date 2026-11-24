@@ -7,7 +7,7 @@ import unittest
 import uuid
 from datetime import datetime, timedelta
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from PIL import Image
 
@@ -110,7 +110,7 @@ class AppRegressionTests(unittest.TestCase):
         payload = {
             "session_id": session_id,
             "prompt": "test image",
-            "model": "gemini-2.5-flash-image",
+            "model": "gemini-3.1-flash-lite-image",
             "image_size": "1K",
             "aspect_ratio": "1:1",
             "reference_images": [],
@@ -118,13 +118,25 @@ class AppRegressionTests(unittest.TestCase):
         payload.update(overrides)
         return payload
 
-    def test_text_only_generation_refunds_reserved_credits(self):
-        session_id = self._create_session(self.user_id)
-        response_part = SimpleNamespace(
-            text="I cannot create that image", inline_data=None, thought_signature=None
+    def _image_part(self, image_format="PNG", *, thought=False, signature=None):
+        image_buffer = io.BytesIO()
+        Image.new("RGB", (2, 2), "blue").save(image_buffer, format=image_format)
+        return app_module.types.Part(
+            inline_data=app_module.types.Blob(
+                data=image_buffer.getvalue(), mime_type=f"image/{image_format.lower()}"
+            ),
+            thought=thought,
+            thought_signature=signature,
         )
+
+    def test_generation_without_final_image_refunds_reserved_credits(self):
+        session_id = self._create_session(self.user_id)
+        response_parts = [
+            self._image_part(thought=True),
+            app_module.types.Part(text="I cannot create that image"),
+        ]
         fake_chat = SimpleNamespace(
-            send_message=lambda contents: SimpleNamespace(parts=[response_part])
+            send_message=lambda contents: SimpleNamespace(parts=response_parts)
         )
         client = self._client_for(self.user_id)
 
@@ -138,20 +150,17 @@ class AppRegressionTests(unittest.TestCase):
         self.assertEqual(422, response.status_code)
         self.assertEqual(4, database.get_user_by_id(self.user_id)["credits"])
         self.assertEqual([], app_module.load_sessions(self.user_id)[session_id]["messages"])
+        self.assertEqual([], os.listdir(app_module.IMAGES_DIR))
 
     def test_response_processing_failure_removes_partially_written_files(self):
         class BrokenPart:
+            thought = False
+
             @property
             def text(self):
                 raise RuntimeError("broken response part")
 
-        image_part = SimpleNamespace(
-            text=None,
-            inline_data=object(),
-            thought_signature=None,
-            as_image=lambda: Image.new("RGB", (2, 2), "blue"),
-        )
-        response = SimpleNamespace(parts=[image_part, BrokenPart()])
+        response = SimpleNamespace(parts=[self._image_part(), BrokenPart()])
 
         with self.assertRaises(RuntimeError):
             app_module._process_gemini_response(response, str(uuid.uuid4()))
@@ -216,20 +225,21 @@ class AppRegressionTests(unittest.TestCase):
         self.assertEqual("refunded", statuses["charge-without-output"])
         self.assertEqual("committed", statuses["charge-with-output"])
 
-    def test_successful_generation_persists_real_reference_extension(self):
+    def test_generation_saves_final_formats_and_rebuilds_signed_parts(self):
         session_id = self._create_session(self.user_id)
         reference_buffer = io.BytesIO()
         Image.new("RGB", (2, 2), "white").save(reference_buffer, format="JPEG")
         encoded_reference = base64.b64encode(reference_buffer.getvalue()).decode("ascii")
-        generated_image = Image.new("RGB", (2, 2), "blue")
-        response_part = SimpleNamespace(
-            text=None,
-            inline_data=object(),
-            thought_signature=None,
-            as_image=lambda: generated_image,
-        )
+        output_image = self._image_part("JPEG", signature=b"image-signature")
+        response_parts = [
+            app_module.types.Part(text="draft thought", thought=True),
+            self._image_part(thought=True),
+            output_image,
+            app_module.types.Part(text="Final ", thought_signature=b"text-signature"),
+            app_module.types.Part(text="caption"),
+        ]
         fake_chat = SimpleNamespace(
-            send_message=lambda contents: SimpleNamespace(parts=[response_part])
+            send_message=lambda contents: SimpleNamespace(parts=response_parts)
         )
         client = self._client_for(self.user_id)
 
@@ -240,6 +250,7 @@ class AppRegressionTests(unittest.TestCase):
                 "/api/generate",
                 json=self._generate_payload(
                     session_id,
+                    model="gemini-nano-banana-2.1",
                     reference_images=[f"data:image/jpeg;base64,{encoded_reference}"],
                 ),
             )
@@ -247,17 +258,32 @@ class AppRegressionTests(unittest.TestCase):
         self.assertEqual(200, response.status_code)
         payload = response.get_json()
         self.assertEqual(3, database.get_user_by_id(self.user_id)["credits"])
+        self.assertEqual("medium", payload["settings"]["thinking_level"])
+        self.assertEqual("Final caption", payload["text"])
         self.assertEqual(1, len(payload["reference_images"]))
         reference_filename = payload["reference_images"][0]
         self.assertTrue(reference_filename.endswith(".jpg"))
         with open(os.path.join(app_module.IMAGES_DIR, reference_filename), "rb") as image_file:
             self.assertEqual(b"\xff\xd8", image_file.read(2))
+        self.assertTrue(payload["image"].endswith(".jpg"))
+        self.assertTrue(payload["thumbnail"].endswith(".jpg"))
+        with client.get(payload["image"]) as image_response:
+            self.assertEqual("image/jpeg", image_response.mimetype)
+            self.assertEqual(output_image.inline_data.data, image_response.data)
         messages = app_module.load_sessions(self.user_id)[session_id]["messages"]
         self.assertEqual([reference_filename], messages[0]["reference_images"])
         self.assertEqual(payload["image"], messages[1]["image"])
         self.assertIn("generation_charge_id", messages[1])
         public_messages = client.get(f"/api/sessions/{session_id}").get_json()["messages"]
         self.assertNotIn("generation_charge_id", public_messages[1])
+        self.assertNotIn("model_parts", public_messages[1])
+        history = app_module.rebuild_chat_history(self.user_id, session_id)
+        model_parts = history[1].parts
+        self.assertEqual("image/jpeg", model_parts[0].inline_data.mime_type)
+        self.assertEqual(output_image.inline_data.data, model_parts[0].inline_data.data)
+        self.assertEqual(b"image-signature", model_parts[0].thought_signature)
+        self.assertEqual(["Final ", "caption"], [part.text for part in model_parts[1:]])
+        self.assertEqual(b"text-signature", model_parts[1].thought_signature)
 
     def test_invalid_reference_image_is_rejected_before_charging(self):
         session_id = self._create_session(self.user_id)
@@ -304,6 +330,52 @@ class AppRegressionTests(unittest.TestCase):
         self.assertEqual(200, response.status_code)
         self.assertEqual("minimal", response.get_json()["settings"]["thinking_level"])
 
+    def test_legacy_session_replays_mislabeled_jpeg_and_keeps_original_model(self):
+        session_id = self._create_session(self.user_id)
+        filename = "legacy.png"
+        legacy_bytes = self._image_part("JPEG").inline_data.data
+        with open(os.path.join(app_module.IMAGES_DIR, filename), "wb") as image_file:
+            image_file.write(legacy_bytes)
+        sessions = app_module.load_sessions(self.user_id)
+        sessions[session_id]["settings"] = {
+            "model": "gemini-3.1-flash-image", "image_size": "512", "aspect_ratio": "1:8",
+        }
+        sessions[session_id]["messages"] = [
+            {"role": "user", "content": "Generate an image"},
+            {"role": "assistant", "image": f"/static/images/{filename}",
+             "thought_signature": base64.b64encode(b"old-signature").decode("ascii")},
+        ]
+        app_module.save_sessions(self.user_id, sessions)
+        client = self._client_for(self.user_id)
+        with client.get(f"/static/images/{filename}") as image_response:
+            self.assertEqual("image/jpeg", image_response.mimetype)
+            self.assertIn("legacy.jpg", image_response.headers["Content-Disposition"])
+            self.assertEqual(legacy_bytes, image_response.data)
+        history = app_module.rebuild_chat_history(self.user_id, session_id)
+        self.assertEqual("image/jpeg", history[1].parts[0].inline_data.mime_type)
+        self.assertEqual(b"old-signature", history[1].parts[0].thought_signature)
+
+        unavailable = app_module.genai_errors.ClientError(
+            404, {"error": {"code": 404, "status": "NOT_FOUND", "message": "Model unavailable"}}
+        )
+        fake_chat = SimpleNamespace(send_message=Mock(side_effect=[
+            SimpleNamespace(parts=[self._image_part()]), unavailable,
+        ]))
+        request = {"session_id": session_id, "prompt": "Edit the old image"}
+        with patch.object(app_module, "ensure_client_current", return_value=True), patch.object(
+            app_module, "get_or_create_chat", return_value=fake_chat
+        ) as get_chat:
+            response = client.post("/api/generate", json=request)
+            failed = client.post("/api/generate", json=request)
+
+        self.assertEqual(200, response.status_code)
+        self.assertEqual("gemini-3.1-flash-image", get_chat.call_args.kwargs["model"])
+        self.assertEqual("512", get_chat.call_args.kwargs["image_size"])
+        self.assertEqual(404, failed.status_code)
+        self.assertEqual("MODEL_NOT_FOUND", failed.get_json()["error_code"])
+        self.assertEqual(3, database.get_user_by_id(self.user_id)["credits"])
+        self.assertEqual(4, len(app_module.load_sessions(self.user_id)[session_id]["messages"]))
+
     def test_locked_thinking_level_change_is_rejected_before_charging(self):
         session_id = self._create_session(self.user_id)
         sessions = app_module.load_sessions(self.user_id)
@@ -333,14 +405,36 @@ class AppRegressionTests(unittest.TestCase):
         self.assertEqual(4, database.get_user_by_id(self.user_id)["credits"])
         get_chat.assert_not_called()
 
+    def test_original_nano_banana_is_available_only_in_existing_sessions(self):
+        session_id = self._create_session(self.user_id)
+        model = "gemini-2.5-flash-image"
+        payload = self._generate_payload(session_id, model=model)
+        client = self._client_for(self.user_id)
+        fake_chat = SimpleNamespace(
+            send_message=lambda contents: SimpleNamespace(parts=[self._image_part()])
+        )
+        with patch.object(app_module, "ensure_client_current", return_value=True), patch.object(
+            app_module, "get_or_create_chat", return_value=fake_chat
+        ) as get_chat:
+            response = client.post("/api/generate", json=payload)
+            self.assertEqual(400, response.status_code)
+            get_chat.assert_not_called()
+            self.assertEqual(4, database.get_user_by_id(self.user_id)["credits"])
+
+            sessions = app_module.load_sessions(self.user_id)
+            sessions[session_id]["settings"] = {
+                "model": model, "image_size": "1K", "aspect_ratio": "1:1",
+            }
+            app_module.save_sessions(self.user_id, sessions)
+            response = client.post("/api/generate", json=payload)
+
+        self.assertEqual(200, response.status_code)
+        self.assertEqual(model, get_chat.call_args.kwargs["model"])
+        self.assertEqual(model, response.get_json()["settings"]["model"])
+
     def test_successful_generation_persists_thinking_level(self):
         session_id = self._create_session(self.user_id)
-        response_part = SimpleNamespace(
-            text=None,
-            inline_data=object(),
-            thought_signature=None,
-            as_image=lambda: Image.new("RGB", (2, 2), "green"),
-        )
+        response_part = self._image_part()
         fake_chat = SimpleNamespace(
             send_message=lambda contents: SimpleNamespace(parts=[response_part])
         )
@@ -437,8 +531,7 @@ class AppRegressionTests(unittest.TestCase):
     def test_media_requires_owner_or_admin(self):
         session_id = self._create_session(self.user_id)
         filename = "owned.png"
-        with open(os.path.join(app_module.IMAGES_DIR, filename), "wb") as image_file:
-            image_file.write(b"image")
+        Image.new("RGB", (2, 2)).save(os.path.join(app_module.IMAGES_DIR, filename))
         sessions = app_module.load_sessions(self.user_id)
         sessions[session_id]["messages"] = [
             {"role": "assistant", "image": f"/static/images/{filename}"}

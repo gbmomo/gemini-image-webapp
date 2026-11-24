@@ -18,6 +18,7 @@ from datetime import datetime
 logger = logging.getLogger(__name__)
 
 DATABASE_FILE = os.getenv("DATABASE_FILE", "data/users.db")
+DEFAULT_IMAGE_MODEL = "gemini-nano-banana-2.1"
 ENCRYPTED_CREDENTIAL_PREFIX = "fernet:v1:"
 
 
@@ -353,7 +354,7 @@ def init_db():
         table_exists = cursor.fetchone()
 
         if not table_exists:
-            cursor.execute('''
+            cursor.execute(f'''
                 CREATE TABLE api_settings (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     provider TEXT NOT NULL DEFAULT 'google_ai',
@@ -361,7 +362,7 @@ def init_db():
                     custom_base_url TEXT,
                     vertex_project TEXT,
                     vertex_location TEXT,
-                    default_model TEXT DEFAULT 'gemini-3.1-flash-image',
+                    default_model TEXT DEFAULT '{DEFAULT_IMAGE_MODEL}',
                     email_sender TEXT,
                     email_password TEXT,
                     smtp_server TEXT,
@@ -375,7 +376,7 @@ def init_db():
             cursor.execute("PRAGMA table_info(api_settings)")
             columns = [column["name"] for column in cursor.fetchall()]
             if "default_model" not in columns:
-                cursor.execute("ALTER TABLE api_settings ADD COLUMN default_model TEXT DEFAULT 'gemini-3.1-flash-image'")
+                cursor.execute(f"ALTER TABLE api_settings ADD COLUMN default_model TEXT DEFAULT '{DEFAULT_IMAGE_MODEL}'")
             if "email_sender" not in columns:
                 cursor.execute("ALTER TABLE api_settings ADD COLUMN email_sender TEXT")
             if "email_password" not in columns:
@@ -992,7 +993,7 @@ def get_active_api_settings():
             "provider": row["provider"],
             "api_key": _decrypt_credential(row["api_key"]),
             "custom_base_url": row["custom_base_url"],
-            "default_model": row["default_model"] if "default_model" in row.keys() else 'gemini-3.1-flash-image',
+            "default_model": row["default_model"] if "default_model" in row.keys() else DEFAULT_IMAGE_MODEL,
             "email_sender": row["email_sender"] if "email_sender" in row.keys() else None,
             "email_password": _decrypt_credential(row["email_password"])
                 if "email_password" in row.keys() else None,
@@ -1056,7 +1057,7 @@ def migrate_api_settings_credentials():
     return changed
 
 
-def save_api_settings(provider, api_key, custom_base_url=None, default_model='gemini-3.1-flash-image', email_sender=None, email_password=None, smtp_server=None, smtp_port=None):
+def save_api_settings(provider, api_key, custom_base_url=None, default_model=DEFAULT_IMAGE_MODEL, email_sender=None, email_password=None, smtp_server=None, smtp_port=None):
     """
     保存 API 设置（更新或插入）
     返回: (success: bool, message: str)
@@ -1087,7 +1088,7 @@ def save_api_settings(provider, api_key, custom_base_url=None, default_model='ge
                 provider,
                 encrypted_api_key,
                 custom_base_url.strip() if custom_base_url else None,
-                default_model.strip() if default_model else 'gemini-3.1-flash-image',
+                default_model.strip() if default_model else DEFAULT_IMAGE_MODEL,
                 email_sender.strip() if email_sender else None,
                 encrypted_email_password,
                 smtp_server.strip() if smtp_server else None,

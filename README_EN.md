@@ -20,7 +20,7 @@
 <p align="center">
   <img src="https://img.shields.io/github/stars/gbmomo/gemini-image-webapp?style=flat-square" alt="Stars">
   <img src="https://img.shields.io/github/forks/gbmomo/gemini-image-webapp?style=flat-square" alt="Forks">
-  <img src="https://img.shields.io/badge/Python-3.10%2B-blue.svg" alt="Python">
+  <img src="https://img.shields.io/badge/Python-3.11%2B-blue.svg" alt="Python">
   <img src="https://img.shields.io/badge/Flask-3.x-green.svg" alt="Flask">
   <img src="https://img.shields.io/badge/License-CC%20BY--NC--SA%204.0-lightgrey.svg" alt="License">
 </p>
@@ -53,14 +53,14 @@ The backend validates each model's thinking levels, resolutions, aspect ratios, 
 
 | Model ID | Display name | Resolutions | Thinking levels | Max references | Aspect ratios |
 |---|---|---:|---|---:|---|
+| `gemini-nano-banana-2.1` | Nano Banana 2.1 (default) | 1K, 2K, 4K | `minimal`, `medium` (default), `high` | 14 | Common ratios plus 1:4, 1:8, 4:1, and 8:1 |
 | `gemini-3.1-flash-lite-image` | Nano Banana 2 Lite | 1K | `minimal`, `high` | 14 | Common ratios |
 | `gemini-3.1-flash-image` | Nano Banana 2 | 512, 1K, 2K, 4K | `minimal`, `high` | 14 | Common ratios plus 1:4, 1:8, 4:1, and 8:1 |
 | `gemini-3-pro-image` | Nano Banana Pro | 1K, 2K, 4K | Automatic, not adjustable | 14 | Common ratios |
-| `gemini-2.5-flash-image` | Nano Banana | 1K | Not adjustable | 3 | Common ratios |
 
 Common ratios are `1:1`, `2:3`, `3:2`, `3:4`, `4:3`, `4:5`, `5:4`, `9:16`, `16:9`, and `21:9`.
 
-In the current UI, a new conversation starts with the admin-selected default model, `1K`, and `1:1`. The `auto` ratio remains only for compatibility with historical conversations.
+A new conversation starts with the configured default model, `1K`, and `1:1`. With no model configured, it starts with Nano Banana 2.1. The `auto` ratio remains available for historical conversations. The original Nano Banana (`gemini-2.5-flash-image`) remains available to conversations already locked to it.
 
 Reference images may be PNG, JPEG, GIF, WEBP, or ICO. Default limits are 10 MiB per image, 35 MiB total per request, and 40 million pixels per image. Prompts may contain up to 100,000 characters. The byte and pixel limits are configurable through environment variables. If an API response contains multiple images, the current implementation keeps only the first, stores it as PNG, and creates a JPEG thumbnail.
 
@@ -81,7 +81,7 @@ For a regular user, credits are atomically reserved before generation. The charg
 
 ## Quick Start
 
-Python 3.10 or newer is required.
+Python 3.11 or newer is required.
 
 ```bash
 git clone https://github.com/gbmomo/gemini-image-webapp.git
@@ -155,7 +155,7 @@ API settings saved in the admin dashboard take precedence as a group over `GEMIN
 | `CREDENTIAL_ENCRYPTION_KEY` | none | Independent Fernet key required when API/SMTP credentials are stored from the dashboard |
 | `GEMINI_API_KEY` | empty | Gemini API key; may instead be saved in the admin dashboard |
 | `GEMINI_API_BASE_URL` | empty | Custom compatible endpoint; enables the `custom` provider in environment mode |
-| `DEFAULT_MODEL` | `gemini-3.1-flash-image` | Default model; must be one of the model IDs above |
+| `DEFAULT_MODEL` | `gemini-nano-banana-2.1` | Default model from the model table above |
 | `FLASK_ENV` | `development` | `production` forces HTTPS and enables production security headers |
 | `FLASK_DEBUG` | `False` | Flask debug mode; keep disabled in production |
 

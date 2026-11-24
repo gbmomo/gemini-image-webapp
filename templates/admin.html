@@ -336,10 +336,13 @@
                     <div class="mfg">
                         <label for="defaultModel" data-i18n="default_model_label">默认模型</label>
                         <select id="defaultModel" class="mf-select">
-                            <option value="gemini-3.1-flash-lite-image">Nano Banana 2 Lite</option>
-                            <option value="gemini-3.1-flash-image" data-i18n="model_recommended">Nano Banana 2（推荐）</option>
-                            <option value="gemini-3-pro-image">Nano Banana Pro</option>
-                            <option value="gemini-2.5-flash-image">Nano Banana</option>
+                            {% for model_id, name in models.items() %}
+                                {% if model_id == default_image_model %}
+                                    <option value="{{ model_id }}" data-i18n="model_recommended" selected>{{ name }}（推荐）</option>
+                                {% else %}
+                                    <option value="{{ model_id }}">{{ name }}</option>
+                                {% endif %}
+                            {% endfor %}
                         </select>
                     </div>
                 </div>

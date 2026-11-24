@@ -43,6 +43,7 @@ logger = logging.getLogger(__name__)
 
 # 导入需要环境变量的模块
 from database import (
+    DEFAULT_IMAGE_MODEL,
     cleanup_expired_codes,
     create_verification_code,
     delete_user,
@@ -188,7 +189,7 @@ def get_default_model():
     env_default = os.getenv("DEFAULT_MODEL")
     if env_default in ALLOWED_MODELS:
         return env_default
-    return "gemini-3.1-flash-image"
+    return DEFAULT_IMAGE_MODEL
 
 DATA_DIR = os.getenv("DATA_DIR", "data")
 SESSIONS_DIR = os.path.join(DATA_DIR, "sessions")
@@ -199,7 +200,14 @@ MAINTENANCE_LOCK_FILE = os.path.join(DATA_DIR, ".maintenance.lock")
 # 官方模型能力矩阵（https://ai.google.dev/gemini-api/docs/image-generation）。
 # 前端选项、请求验证与后台定价均从这一处派生，避免规则漂移。
 COMMON_RATIOS = ["1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "9:16", "16:9", "21:9"]
+EXTENDED_RATIOS = ["1:1", "1:4", "1:8", "2:3", "3:2", "3:4", "4:1", "4:3", "4:5", "5:4", "8:1", "9:16", "16:9", "21:9"]
+LEGACY_IMAGE_MODEL = "gemini-2.5-flash-image"
 MODEL_CAPABILITIES = {
+    DEFAULT_IMAGE_MODEL: {
+        "name": "Nano Banana 2.1", "sizes": ["1K", "2K", "4K"], "ratios": EXTENDED_RATIOS,
+        "max_references": 14, "thinking_levels": ["minimal", "medium", "high"],
+        "default_thinking_level": "medium",
+    },
     "gemini-3.1-flash-lite-image": {
         "name": "Nano Banana 2 Lite", "sizes": ["1K"], "ratios": COMMON_RATIOS,
         "max_references": 14, "thinking_levels": ["minimal", "high"],
@@ -207,7 +215,7 @@ MODEL_CAPABILITIES = {
     },
     "gemini-3.1-flash-image": {
         "name": "Nano Banana 2", "sizes": ["512", "1K", "2K", "4K"],
-        "ratios": ["1:1", "1:4", "1:8", "2:3", "3:2", "3:4", "4:1", "4:3", "4:5", "5:4", "8:1", "9:16", "16:9", "21:9"],
+        "ratios": EXTENDED_RATIOS,
         "max_references": 14, "thinking_levels": ["minimal", "high"],
         "default_thinking_level": "minimal",
     },
@@ -215,14 +223,19 @@ MODEL_CAPABILITIES = {
         "name": "Nano Banana Pro", "sizes": ["1K", "2K", "4K"], "ratios": COMMON_RATIOS,
         "max_references": 14, "thinking_levels": [], "default_thinking_level": None,
     },
-    "gemini-2.5-flash-image": {
+    LEGACY_IMAGE_MODEL: {
         "name": "Nano Banana", "sizes": ["1K"], "ratios": COMMON_RATIOS,
         "max_references": 3, "thinking_levels": [], "default_thinking_level": None,
     },
 }
-ALLOWED_MODELS = {model_id: config["name"] for model_id, config in MODEL_CAPABILITIES.items()}
+ALLOWED_MODELS = {
+    model_id: config["name"]
+    for model_id, config in MODEL_CAPABILITIES.items()
+    if model_id != LEGACY_IMAGE_MODEL
+}
 THINKING_LEVEL_ENUMS = {
     "minimal": types.ThinkingLevel.MINIMAL,
+    "medium": types.ThinkingLevel.MEDIUM,
     "high": types.ThinkingLevel.HIGH,
 }
 DEFAULT_PRICES = {"512": 1, "1K": 1, "2K": 2, "4K": 4}
@@ -234,15 +247,15 @@ MAX_REFERENCE_PIXELS = int(os.getenv("MAX_REFERENCE_PIXELS", 40_000_000))
 GENERATION_CHARGE_TTL_SECONDS = max(
     600, int(os.getenv("GENERATION_CHARGE_TTL_SECONDS", "900"))
 )
-ALLOWED_IMAGE_EXTENSIONS = {'.png', '.jpg', '.jpeg', '.gif', '.webp', '.ico'}
-PIL_ALLOWED_FORMATS = ("PNG", "JPEG", "GIF", "WEBP", "ICO")
-REFERENCE_FORMATS = {
+IMAGE_FORMATS = {
     "PNG": ("image/png", ".png"),
     "JPEG": ("image/jpeg", ".jpg"),
     "GIF": ("image/gif", ".gif"),
     "WEBP": ("image/webp", ".webp"),
     "ICO": ("image/x-icon", ".ico"),
 }
+PIL_ALLOWED_FORMATS = tuple(IMAGE_FORMATS)
+ALLOWED_IMAGE_EXTENSIONS = {extension for _, extension in IMAGE_FORMATS.values()} | {".jpeg"}
 
 
 def _harden_private_path(path, mode):
@@ -625,6 +638,11 @@ def _validate_session_id(session_id):
         return False
 
 
+def _detect_image_type(source):
+    with Image.open(source, formats=PIL_ALLOWED_FORMATS) as image:
+        return IMAGE_FORMATS[image.format]
+
+
 def create_thumbnail(image_path, thumbnail_filename, max_size=400, quality=60):
     """
     创建缩略图用于预览加载
@@ -674,14 +692,6 @@ def rebuild_chat_history(user_id, session_id):
     if not messages:
         return []
     
-    mime_map = {
-        '.png': 'image/png',
-        '.jpg': 'image/jpeg',
-        '.jpeg': 'image/jpeg',
-        '.gif': 'image/gif',
-        '.webp': 'image/webp'
-    }
-    
     history = []
     for msg in messages:
         parts = []
@@ -696,8 +706,7 @@ def rebuild_chat_history(user_id, session_id):
                     try:
                         with open(ref_path, "rb") as f:
                             image_data = f.read()
-                        ext = os.path.splitext(ref_path)[1].lower()
-                        mime_type = mime_map.get(ext, 'image/png')
+                        mime_type, _ = _detect_image_type(io.BytesIO(image_data))
                         parts.append(types.Part.from_bytes(
                             data=image_data, mime_type=mime_type
                         ))
@@ -712,43 +721,34 @@ def rebuild_chat_history(user_id, session_id):
                 history.append(types.Content(role="user", parts=parts))
         
         elif role == "assistant":
-            # 添加文本
-            if msg.get("content"):
-                text_part = types.Part(text=msg["content"])
-                # 附加文本部分的 thought_signature（Gemini API 多轮对话必需）
-                if msg.get("text_thought_signature"):
-                    signature = msg["text_thought_signature"]
-                    if isinstance(signature, str):
-                        signature = base64.b64decode(signature)
-                    text_part.thought_signature = signature
-                parts.append(text_part)
-            
-            # 添加生成的图片
-            if msg.get("image"):
-                image_filename = os.path.basename(msg["image"])
-                image_path = os.path.join(IMAGES_DIR, image_filename)
-                if os.path.exists(image_path):
+            model_parts = msg.get("model_parts")
+            if model_parts is None:
+                # 旧会话分别保存合并后的文字及图片签名。
+                model_parts = []
+                if msg.get("content"):
+                    model_parts.append({
+                        "text": msg["content"],
+                        "thought_signature": msg.get("text_thought_signature"),
+                    })
+                if msg.get("image"):
+                    model_parts.append({"image": True, "thought_signature": msg.get("thought_signature")})
+
+            for saved_part in model_parts:
+                if saved_part.get("image"):
+                    image_path = os.path.join(IMAGES_DIR, os.path.basename(msg["image"]))
                     try:
                         with open(image_path, "rb") as f:
                             image_data = f.read()
-                        ext = os.path.splitext(image_path)[1].lower()
-                        mime_type = mime_map.get(ext, 'image/png')
-                        
-                        # 创建图片部分
-                        image_part = types.Part.from_bytes(
-                            data=image_data, mime_type=mime_type
-                        )
-
-                        # 附加图片部分的 thought_signature（Gemini API 多轮对话必需）
-                        if msg.get("thought_signature"):
-                            signature = msg["thought_signature"]
-                            if isinstance(signature, str):
-                                signature = base64.b64decode(signature)
-                            image_part.thought_signature = signature
-
-                        parts.append(image_part)
-                    except Exception as e:
+                        mime_type, _ = _detect_image_type(io.BytesIO(image_data))
+                    except (OSError, Image.DecompressionBombError) as e:
                         logger.warning(f"重建历史时加载生成图片失败 {msg['image']}: {e}")
+                        continue
+                    part = types.Part.from_bytes(data=image_data, mime_type=mime_type)
+                else:
+                    part = types.Part(text=saved_part["text"])
+                if saved_part.get("thought_signature"):
+                    part.thought_signature = base64.b64decode(saved_part["thought_signature"])
+                parts.append(part)
             
             if parts:
                 history.append(types.Content(role="model", parts=parts))
@@ -895,7 +895,11 @@ def get_models():
         "thinking_levels": config["thinking_levels"],
         "default_thinking_level": config["default_thinking_level"],
     } for model_id, config in MODEL_CAPABILITIES.items()]
-    return jsonify({"models": models, "default": default_model})
+    return jsonify({
+        "models": [model for model in models if model["id"] in ALLOWED_MODELS],
+        "legacy_models": [model for model in models if model["id"] == LEGACY_IMAGE_MODEL],
+        "default": default_model,
+    })
 
 
 @app.route("/login")
@@ -1081,7 +1085,7 @@ def get_session_route(session_id):
         filtered_msg = {
             k: v for k, v in msg.items()
             if k not in (
-                "thought_signature", "text_thought_signature", "generation_charge_id",
+                "thought_signature", "text_thought_signature", "model_parts", "generation_charge_id",
             )
         }
         filtered_messages.append(filtered_msg)
@@ -1145,7 +1149,7 @@ def update_session_title(session_id):
 
 
 
-def _validate_generate_params(data):
+def _validate_generate_params(data, *, locked_model=None):
     """验证图像生成请求参数，无效时返回错误响应元组"""
     session_id = data.get("session_id")
     prompt = data.get("prompt", "")
@@ -1158,7 +1162,8 @@ def _validate_generate_params(data):
 
     if not isinstance(session_id, str) or not session_id or not isinstance(prompt, str) or not prompt:
         return jsonify({"error": "缺少必要参数"}), 400
-    if not isinstance(model, str) or model not in ALLOWED_MODELS:
+    legacy_session = model == locked_model == LEGACY_IMAGE_MODEL
+    if not isinstance(model, str) or (model not in ALLOWED_MODELS and not legacy_session):
         return jsonify({"error": "无效的模型参数"}), 400
     if not isinstance(aspect_ratio, str):
         return jsonify({"error": "无效的纵横比参数"}), 400
@@ -1228,9 +1233,9 @@ def _process_reference_images(reference_images, session_id, message_index):
             raise
         except Exception as exc:
             raise ReferenceImageError("参考图片不是有效或受支持的图片文件") from exc
-        if image_format not in REFERENCE_FORMATS:
+        if image_format not in IMAGE_FORMATS:
             raise ReferenceImageError("参考图片格式不受支持")
-        mime_type, extension = REFERENCE_FORMATS[image_format]
+        mime_type, extension = IMAGE_FORMATS[image_format]
         filename = (
             f"ref_{session_id}_{message_index}_{i}_{uuid.uuid4().hex[:10]}{extension}"
         )
@@ -1266,40 +1271,40 @@ def _process_gemini_response(response, session_id):
     result_text = ""
     result_image = None
     result_thumbnail = None
-    image_thought_signature = None
-    text_thought_signature = None
+    model_parts = []
     created_files = []
 
     try:
         for part in response.parts:
-            if part.text is not None:
+            if part.thought:
+                continue
+            if part.text:
                 result_text += part.text
-                # 提取文本部分的 thought_signature
-                if hasattr(part, 'thought_signature') and part.thought_signature:
-                    if isinstance(part.thought_signature, bytes):
-                        text_thought_signature = base64.b64encode(part.thought_signature).decode('utf-8')
-                    else:
-                        text_thought_signature = part.thought_signature
-            elif part.inline_data is not None and result_image is None:
-                image_filename = f"{session_id}_{datetime.now().strftime('%Y%m%d%H%M%S%f')}.png"
+                saved_part = {"text": part.text}
+            elif part.inline_data is not None and part.inline_data.data and result_image is None:
+                image_data = part.inline_data.data
+                _, extension = _detect_image_type(io.BytesIO(image_data))
+                image_stem = f"{session_id}_{datetime.now().strftime('%Y%m%d%H%M%S%f')}"
+                image_filename = image_stem + extension
                 image_path = os.path.join(IMAGES_DIR, image_filename)
                 created_files.append(image_path)
 
-                image = part.as_image()
-                image.save(image_path)
+                with open(image_path, "wb") as image_file:
+                    image_file.write(image_data)
                 _harden_private_path(image_path, 0o600)
                 result_image = f"/static/images/{image_filename}"
 
-                if hasattr(part, 'thought_signature') and part.thought_signature:
-                    if isinstance(part.thought_signature, bytes):
-                        image_thought_signature = base64.b64encode(part.thought_signature).decode('utf-8')
-                    else:
-                        image_thought_signature = part.thought_signature
-
-                thumbnail_filename = f"thumb_{image_filename.replace('.png', '.jpg')}"
+                thumbnail_filename = f"thumb_{image_stem}.jpg"
                 result_thumbnail = create_thumbnail(image_path, thumbnail_filename)
                 if result_thumbnail:
                     created_files.append(os.path.join(THUMBNAILS_DIR, thumbnail_filename))
+                saved_part = {"image": True}
+            else:
+                continue
+            # 重建多轮历史时，签名必须附在原响应内容上。
+            if part.thought_signature:
+                saved_part["thought_signature"] = base64.b64encode(part.thought_signature).decode("ascii")
+            model_parts.append(saved_part)
     except Exception:
         for created_file in reversed(created_files):
             try:
@@ -1313,8 +1318,7 @@ def _process_gemini_response(response, session_id):
         "text": result_text,
         "image": result_image,
         "thumbnail": result_thumbnail,
-        "thought_signature": image_thought_signature,
-        "text_thought_signature": text_thought_signature
+        "model_parts": model_parts,
     }
 
 
@@ -1443,17 +1447,10 @@ def generate_image():
     """生成或修改图像"""
     user_id = session["user_id"]
     data = _get_json_data()
-    error = _validate_generate_params(data)
-    if error:
-        return error
     session_id = data.get("session_id")
     if not _validate_session_id(session_id):
         return jsonify({"error": "无效的会话ID"}), 400
-    if not ensure_client_current():
-        return jsonify({"error": "API 未配置，请联系管理员在后台设置 API Key"}), 503
 
-    prompt = data.get("prompt", "")
-    reference_images = data.get("reference_images", [])
     cost = 0
     charge_id = None
     result = None
@@ -1465,13 +1462,27 @@ def generate_image():
         if session_id not in sessions:
             return jsonify({"error": "会话不存在"}), 404
         session_data = sessions[session_id]
+        settings = _normalize_session_settings(session_data.get("settings"))
+        locked_model = settings.get("model") if settings else None
+        if locked_model in MODEL_CAPABILITIES:
+            data["model"] = data.get("model") or locked_model
+            for key in ("aspect_ratio", "image_size"):
+                if key in settings:
+                    data.setdefault(key, settings[key])
+        error = _validate_generate_params(data, locked_model=locked_model)
+        if error:
+            return error
+        if not ensure_client_current():
+            return jsonify({"error": "API 未配置，请联系管理员在后台设置 API Key"}), 503
+
+        prompt = data.get("prompt", "")
+        reference_images = data.get("reference_images", [])
         aspect_ratio = data.get("aspect_ratio", "auto")
         image_size = data.get("image_size", "2K")
         model = data.get("model") or get_default_model()
         requested_thinking_level = data.get("thinking_level")
         thinking_level = _resolve_thinking_level(model, requested_thinking_level)
-        if session_data.get("settings"):
-            settings = _normalize_session_settings(session_data["settings"])
+        if settings:
             aspect_ratio = settings.get("aspect_ratio", aspect_ratio)
             image_size = settings.get("image_size", image_size)
             model = settings.get("model", model)
@@ -1557,8 +1568,7 @@ def generate_image():
                         "content": result["text"],
                         "image": result["image"],
                         "thumbnail": result["thumbnail"],
-                        "thought_signature": result["thought_signature"],
-                        "text_thought_signature": result["text_thought_signature"],
+                        "model_parts": result["model_parts"],
                         "generation_charge_id": charge_id,
                         "timestamp": now,
                     })
@@ -1618,6 +1628,8 @@ def generate_image():
                 charge_id, result, saved_ref_images, session_id, persisted_to_session
             )
             logger.warning(f"Image generation client error for user {user_id}: {exc}")
+            if exc.code == 404:
+                return jsonify({"error": "error_model_not_found", "error_code": "MODEL_NOT_FOUND"}), 404
             error_str = str(exc)
             if "INVALID_ARGUMENT" in error_str:
                 return jsonify({"error": "error_invalid_request", "error_code": "INVALID_ARGUMENT"}), 400
@@ -1673,7 +1685,18 @@ def _serve_protected_media(directory, filename, media_type):
         return jsonify({"error": "无权访问该图片"}), 403
     if not os.path.exists(abs_file_path):
         return jsonify({"error": "File not found"}), 404
-    response = send_from_directory(directory, safe_filename)
+    if media_type == "image" and file_ext == ".png":
+        # 旧版把上游图片原样写入 .png，按实际格式提供原图。
+        try:
+            mime_type, extension = _detect_image_type(abs_file_path)
+        except (OSError, Image.DecompressionBombError):
+            return jsonify({"error": "Invalid image file"}), 415
+        response = send_from_directory(
+            directory, safe_filename, mimetype=mime_type,
+            download_name=os.path.splitext(safe_filename)[0] + extension,
+        )
+    else:
+        response = send_from_directory(directory, safe_filename)
     response.headers["Cache-Control"] = "private, max-age=3600"
     return response
 
@@ -1719,7 +1742,7 @@ def serve_public_static(filename):
 @admin_required
 def admin_page():
     """管理员控制台页面"""
-    return render_template("admin.html")
+    return render_template("admin.html", models=ALLOWED_MODELS, default_image_model=DEFAULT_IMAGE_MODEL)
 
 
 @app.route("/api/admin/users", methods=["GET"])
@@ -1834,7 +1857,7 @@ def admin_get_session_detail(user_id, session_id):
             "messages": [{
                 k: v for k, v in msg.items()
                 if k not in (
-                    "thought_signature", "text_thought_signature", "generation_charge_id",
+                    "thought_signature", "text_thought_signature", "model_parts", "generation_charge_id",
                 )
             } for msg in data.get("messages", [])]
         })
@@ -2073,7 +2096,7 @@ def admin_get_api_settings():
             "provider": db_settings["provider"],
             "api_key_masked": masked_key,
             "custom_base_url": db_settings.get("custom_base_url", ""),
-            "default_model": db_settings.get("default_model", "gemini-3.1-flash-image"),
+            "default_model": get_default_model(),
             "email_sender": db_settings.get("email_sender") or os.getenv("EMAIL_SENDER", ""),
             "email_password_configured": bool(db_settings.get("email_password") or os.getenv("EMAIL_PASSWORD")),
             "smtp_server": db_settings.get("smtp_server") or os.getenv("SMTP_SERVER", ""),
@@ -2094,7 +2117,7 @@ def admin_get_api_settings():
             "provider": "custom" if env_url else "google_ai",
             "api_key_masked": masked_key,
             "custom_base_url": env_url or "",
-            "default_model": os.getenv("DEFAULT_MODEL", "gemini-3.1-flash-image"),
+            "default_model": get_default_model(),
             "email_sender": os.getenv("EMAIL_SENDER", ""),
             "email_password_configured": bool(os.getenv("EMAIL_PASSWORD")),
             "smtp_server": os.getenv("SMTP_SERVER", ""),
@@ -2120,7 +2143,7 @@ def admin_save_api_settings():
     provider = (data.get("provider") or "").strip()
     submitted_api_key = (data.get("api_key") or "").strip()
     custom_base_url = (data.get("custom_base_url") or "").strip() or None
-    default_model = (data.get("default_model") or "gemini-3.1-flash-image").strip()
+    default_model = (data.get("default_model") or get_default_model()).strip()
     email_sender = (data.get("email_sender") or "").strip() or None
     submitted_email_password = (data.get("email_password") or "").strip() or None
     smtp_server = (data.get("smtp_server") or "").strip() or None
@@ -2215,7 +2238,7 @@ def admin_get_model_pricing():
             "id": model_id, "name": config["name"],
             "sizes": [{"id": size, "credits": pricing.get((model_id, size), DEFAULT_PRICES[size])}
                       for size in config["sizes"]]
-        } for model_id, config in MODEL_CAPABILITIES.items()]
+        } for model_id, config in MODEL_CAPABILITIES.items() if model_id in ALLOWED_MODELS]
     })
 
 
@@ -2235,12 +2258,12 @@ def admin_save_model_pricing():
             credits = int(item.get("credits"))
         except (ValueError, TypeError, AttributeError):
             return jsonify({"error": "价格必须是非负整数"}), 400
-        if model_id not in MODEL_CAPABILITIES or image_size not in MODEL_CAPABILITIES[model_id]["sizes"]:
+        if model_id not in ALLOWED_MODELS or image_size not in MODEL_CAPABILITIES[model_id]["sizes"]:
             return jsonify({"error": "包含不支持的模型或分辨率"}), 400
         if not 0 <= credits <= 100000:
             return jsonify({"error": "价格必须在 0 到 100000 点之间"}), 400
         prices[(model_id, image_size)] = credits
-    expected = {(model_id, size) for model_id, config in MODEL_CAPABILITIES.items() for size in config["sizes"]}
+    expected = {(model_id, size) for model_id in ALLOWED_MODELS for size in MODEL_CAPABILITIES[model_id]["sizes"]}
     if set(prices) != expected:
         return jsonify({"error": "请为所有受支持的模型分辨率填写价格"}), 400
     success, message = save_model_pricing(prices)
