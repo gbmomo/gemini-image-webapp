@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 _TEST_TEMP_DIR = tempfile.TemporaryDirectory()
 os.environ.setdefault("SECRET_KEY", "test-only-secret-key-with-at-least-32-bytes")
+os.environ.setdefault("ADMIN_PASSWORD", "ImportAdmin123")
 os.environ.setdefault(
     "CREDENTIAL_ENCRYPTION_KEY",
     "MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA=",
@@ -22,6 +23,11 @@ import app as app_module
 
 
 EXPECTED_CAPABILITIES = {
+    "gemini-nano-banana-3": {
+        "sizes": ["1K", "2K", "4K", "8K"],
+        "ratios": ["1:1", "1:4", "1:8", "2:3", "3:2", "3:4", "4:1", "4:3", "4:5", "5:4", "8:1", "9:16", "16:9", "21:9"],
+        "thinking_levels": ["minimal", "medium", "high"],
+    },
     "gemini-nano-banana-2.1": {
         "sizes": ["1K", "2K", "4K"],
         "ratios": ["1:1", "1:4", "1:8", "2:3", "3:2", "3:4", "4:1", "4:3", "4:5", "5:4", "8:1", "9:16", "16:9", "21:9"],
@@ -71,8 +77,10 @@ class ModelCapabilityTests(unittest.TestCase):
         self.assertEqual(200, response.status_code)
         payload = response.get_json()
         models = {model["id"]: model for model in payload["models"]}
-        self.assertEqual("gemini-nano-banana-2.1", payload["default"])
-        self.assertTrue(models["gemini-nano-banana-2.1"]["default"])
+        self.assertEqual("gemini-nano-banana-3", payload["default"])
+        self.assertTrue(models["gemini-nano-banana-3"]["default"])
+        sizes_by_id = {size["id"]: size["credits"] for size in models["gemini-nano-banana-3"]["sizes"]}
+        self.assertEqual({"1K": 1, "2K": 2, "4K": 4, "8K": 12}, sizes_by_id)
         legacy_model = "gemini-2.5-flash-image"
         self.assertEqual(set(EXPECTED_CAPABILITIES) - {legacy_model}, set(models))
         self.assertEqual([legacy_model], [model["id"] for model in payload["legacy_models"]])
@@ -82,7 +90,7 @@ class ModelCapabilityTests(unittest.TestCase):
             self.assertEqual(expected["ratios"], models[model_id]["ratios"])
             self.assertEqual(expected["thinking_levels"], models[model_id]["thinking_levels"])
             expected_default = "minimal" if expected["thinking_levels"] else None
-            if model_id == "gemini-nano-banana-2.1":
+            if model_id in ("gemini-nano-banana-3", "gemini-nano-banana-2.1"):
                 expected_default = "medium"
             self.assertEqual(expected_default, models[model_id]["default_thinking_level"])
 
@@ -100,7 +108,7 @@ class ModelCapabilityTests(unittest.TestCase):
         with patch.dict(os.environ, {"DEFAULT_MODEL": retired_model}), patch.object(
             app_module, "get_active_api_settings", return_value={"default_model": retired_model}
         ):
-            self.assertEqual("gemini-nano-banana-2.1", app_module.get_default_model())
+            self.assertEqual("gemini-nano-banana-3", app_module.get_default_model())
 
     def test_generate_validation_rejects_cross_model_options(self):
         payload = {
@@ -122,11 +130,17 @@ class ModelCapabilityTests(unittest.TestCase):
         self.assertEqual(400, status)
         self.assertIn("不支持", response.get_json()["error"])
 
-        payload.update(model="gemini-nano-banana-2.1", image_size="512")
+        payload.update(model="gemini-nano-banana-3", image_size="512", aspect_ratio="1:1")
         with app_module.app.test_request_context(json=payload):
             response, status = app_module._validate_generate_params(payload)
         self.assertEqual(400, status)
         self.assertIn("512", response.get_json()["error"])
+
+        payload.update(model="gemini-nano-banana-2.1", image_size="8K", aspect_ratio="1:1")
+        with app_module.app.test_request_context(json=payload):
+            response, status = app_module._validate_generate_params(payload)
+        self.assertEqual(400, status)
+        self.assertIn("8K", response.get_json()["error"])
 
     def test_generate_validation_accepts_every_documented_combination(self):
         for model_id in app_module.ALLOWED_MODELS:
@@ -159,8 +173,8 @@ class ModelCapabilityTests(unittest.TestCase):
                 chat = app_module.create_chat(
                     session_id,
                     aspect_ratio="16:9",
-                    image_size="2K",
-                    model="gemini-nano-banana-2.1",
+                    image_size="8K",
+                    model="gemini-nano-banana-3",
                 )
         finally:
             with app_module.active_chats_lock:
@@ -169,7 +183,7 @@ class ModelCapabilityTests(unittest.TestCase):
         self.assertEqual("chat", chat)
         config = calls[0]["config"]
         self.assertEqual("16:9", config.image_config.aspect_ratio)
-        self.assertEqual("2K", config.image_config.image_size)
+        self.assertEqual("8K", config.image_config.image_size)
         self.assertEqual(app_module.types.ThinkingLevel.MEDIUM, config.thinking_config.thinking_level)
         self.assertFalse(hasattr(config, "response_format"))
 
@@ -181,7 +195,12 @@ class ModelCapabilityTests(unittest.TestCase):
             "aspect_ratio": "1:1",
             "reference_images": [],
         }
-        for model in ("gemini-nano-banana-2.1", "gemini-3.1-flash-image", "gemini-3.1-flash-lite-image"):
+        for model in (
+            "gemini-nano-banana-3",
+            "gemini-nano-banana-2.1",
+            "gemini-3.1-flash-image",
+            "gemini-3.1-flash-lite-image",
+        ):
             for level in EXPECTED_CAPABILITIES[model]["thinking_levels"]:
                 payload = {**base_payload, "model": model, "thinking_level": level}
                 with app_module.app.test_request_context(json=payload):

@@ -53,16 +53,17 @@
 
 | 模型 ID | 界面名称 | 分辨率 | 思考强度 | 最大参考图数 | 支持比例 |
 |---|---|---:|---|---:|---|
-| `gemini-nano-banana-2.1` | Nano Banana 2.1（默认） | 1K、2K、4K | `minimal`、`medium`（默认）、`high` | 14 | 通用比例，另含 1:4、1:8、4:1、8:1 |
+| `gemini-nano-banana-3` | Nano Banana 3（默认） | 1K、2K、4K、8K | `minimal`、`medium`（默认）、`high` | 14 | 通用比例，另含 1:4、1:8、4:1、8:1 |
+| `gemini-nano-banana-2.1` | Nano Banana 2.1 | 1K、2K、4K | `minimal`、`medium`（默认）、`high` | 14 | 通用比例，另含 1:4、1:8、4:1、8:1 |
 | `gemini-3.1-flash-lite-image` | Nano Banana 2 Lite | 1K | `minimal`、`high` | 14 | 通用比例 |
 | `gemini-3.1-flash-image` | Nano Banana 2 | 512、1K、2K、4K | `minimal`、`high` | 14 | 通用比例，另含 1:4、1:8、4:1、8:1 |
 | `gemini-3-pro-image` | Nano Banana Pro | 1K、2K、4K | 自动，不可调整 | 14 | 通用比例 |
 
 通用比例为：`1:1`、`2:3`、`3:2`、`3:4`、`4:3`、`4:5`、`5:4`、`9:16`、`16:9`、`21:9`。
 
-新会话使用配置的默认模型、`1K` 和 `1:1`，未配置模型时使用 Nano Banana 2.1。`auto` 比例仅为历史会话兼容保留。原版 Nano Banana（`gemini-2.5-flash-image`）仅供已锁定该模型的历史会话继续使用。
+新会话使用配置的默认模型、`1K` 和 `1:1`，未配置模型时使用 Nano Banana 3。`auto` 比例仅为历史会话兼容保留。原版 Nano Banana（`gemini-2.5-flash-image`）仅供已锁定该模型的历史会话继续使用。
 
-参考图支持 PNG、JPEG、GIF、WEBP 和 ICO。默认限制为单张 10 MiB、单次请求合计 35 MiB、单张最多 4000 万像素；提示词最多 100000 个字符。这些大小限制可通过环境变量调整。API 响应包含多张图片时，当前实现只保存第一张，统一输出为 PNG，并生成 JPEG 缩略图。
+参考图支持 PNG、JPEG、GIF、WEBP 和 ICO。默认限制为单张 10 MiB、单次请求合计 35 MiB、单张最多 7000 万像素；提示词最多 100000 个字符。这些大小限制可通过环境变量调整。API 响应包含多张图片时，当前实现只保存第一张，按上游实际格式保存原图（如 JPEG 或原生透明 PNG），含透明通道时生成 WEBP 缩略图，其余生成 JPEG 缩略图。
 
 ## 点数与扣费
 
@@ -74,6 +75,7 @@
 | 1K | 1 |
 | 2K | 2 |
 | 4K | 4 |
+| 8K | 12 |
 
 管理员可按每个模型支持的分辨率分别设置 `0` 到 `100000` 点；价格为 `0` 时普通用户也可免费生成。
 
@@ -155,7 +157,7 @@ python app.py
 | `CREDENTIAL_ENCRYPTION_KEY` | 无 | 后台数据库凭据的独立 Fernet 密钥；使用后台 API/SMTP 设置时必须设置 |
 | `GEMINI_API_KEY` | 空 | Gemini API Key；也可在后台保存 |
 | `GEMINI_API_BASE_URL` | 空 | 自定义兼容端点；设置后环境变量模式使用 `custom` Provider |
-| `DEFAULT_MODEL` | `gemini-nano-banana-2.1` | 默认模型，必须是上表中的模型 ID |
+| `DEFAULT_MODEL` | `gemini-nano-banana-3` | 默认模型，必须是上表中的模型 ID |
 | `FLASK_ENV` | `development` | 设为 `production` 时强制 HTTPS 并启用生产安全头 |
 | `FLASK_DEBUG` | `False` | Flask 调试模式；生产环境保持关闭 |
 
@@ -183,7 +185,7 @@ python app.py
 | `MAX_REQUEST_BYTES` | `52428800` | HTTP 请求体上限，默认 50 MiB |
 | `MAX_REFERENCE_IMAGE_BYTES` | `10485760` | 单张参考图上限，默认 10 MiB |
 | `MAX_REFERENCE_TOTAL_BYTES` | `36700160` | 单次请求参考图总上限，默认 35 MiB |
-| `MAX_REFERENCE_PIXELS` | `40000000` | 单张参考图最大像素数 |
+| `MAX_REFERENCE_PIXELS` | `70000000` | 单张参考图最大像素数 |
 | `GENERATION_CHARGE_TTL_SECONDS` | `900` | 待处理扣费的恢复窗口，代码强制最低 600 秒 |
 | `GENERATION_LOCK_TIMEOUT` | `330` | 等待同一会话生成锁的秒数 |
 | `DISABLE_BACKGROUND_TASKS` | `false` | 设为 `true` 时关闭应用内后台清理线程 |

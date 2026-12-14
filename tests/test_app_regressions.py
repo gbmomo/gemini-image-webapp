@@ -14,6 +14,7 @@ from PIL import Image
 
 _IMPORT_TEMP_DIR = tempfile.TemporaryDirectory()
 os.environ.setdefault("SECRET_KEY", "test-only-secret-key-with-at-least-32-bytes")
+os.environ.setdefault("ADMIN_PASSWORD", "ImportAdmin123")
 os.environ.setdefault(
     "CREDENTIAL_ENCRYPTION_KEY",
     "MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA=",
@@ -284,6 +285,65 @@ class AppRegressionTests(unittest.TestCase):
         self.assertEqual(b"image-signature", model_parts[0].thought_signature)
         self.assertEqual(["Final ", "caption"], [part.text for part in model_parts[1:]])
         self.assertEqual(b"text-signature", model_parts[1].thought_signature)
+
+    def test_transparent_png_generation_preserves_rgba_and_creates_webp_thumbnail(self):
+        session_id = self._create_session(self.user_id)
+        database.update_user_credits(self.user_id, 10)  # 4 + 10 = 14 credits
+        rgba_buffer = io.BytesIO()
+        rgba_image = Image.new("RGBA", (8, 8), (0, 0, 0, 0))
+        rgba_image.putpixel((4, 4), (255, 128, 0, 255))
+        rgba_image.save(rgba_buffer, format="PNG")
+        transparent_png = app_module.types.Part(
+            inline_data=app_module.types.Blob(
+                data=rgba_buffer.getvalue(), mime_type="image/png"
+            )
+        )
+        fake_chat = SimpleNamespace(
+            send_message=lambda contents: SimpleNamespace(parts=[transparent_png])
+        )
+        client = self._client_for(self.user_id)
+
+        with patch.object(app_module, "ensure_client_current", return_value=True), patch.object(
+            app_module, "get_or_create_chat", return_value=fake_chat
+        ):
+            response = client.post(
+                "/api/generate",
+                json=self._generate_payload(
+                    session_id,
+                    model="gemini-nano-banana-3",
+                    image_size="8K",
+                ),
+            )
+
+        self.assertEqual(200, response.status_code)
+        payload = response.get_json()
+        self.assertEqual(2, database.get_user_by_id(self.user_id)["credits"])
+        self.assertTrue(payload["image"].endswith(".png"))
+        self.assertTrue(payload["thumbnail"].endswith(".webp"))
+        with client.get(payload["image"]) as image_response:
+            self.assertEqual("image/png", image_response.mimetype)
+            self.assertEqual(rgba_buffer.getvalue(), image_response.data)
+        with client.get(payload["thumbnail"]) as thumb_response:
+            self.assertEqual(200, thumb_response.status_code)
+            self.assertEqual("image/webp", thumb_response.mimetype)
+            with Image.open(io.BytesIO(thumb_response.data)) as thumb_img:
+                self.assertEqual("WEBP", thumb_img.format)
+                self.assertLess(thumb_img.convert("RGBA").getchannel("A").getextrema()[0], 255)
+
+    def test_build_genai_client_pins_v1beta_api_version(self):
+        with patch.object(app_module.genai, "Client", return_value="client") as client_cls:
+            app_module._build_genai_client("google_ai", "test-api-key")
+            google_options = client_cls.call_args.kwargs["http_options"]
+            self.assertEqual("v1beta", google_options.api_version)
+            self.assertEqual(300000, google_options.timeout)
+
+            app_module._build_genai_client(
+                "custom", "test-api-key", "https://proxy.example.test"
+            )
+            custom_options = client_cls.call_args.kwargs["http_options"]
+            self.assertEqual("v1beta", custom_options.api_version)
+            self.assertEqual(300000, custom_options.timeout)
+            self.assertEqual("https://proxy.example.test", custom_options.base_url)
 
     def test_invalid_reference_image_is_rejected_before_charging(self):
         session_id = self._create_session(self.user_id)

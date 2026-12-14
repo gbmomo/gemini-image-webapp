@@ -18,7 +18,7 @@ from datetime import datetime
 logger = logging.getLogger(__name__)
 
 DATABASE_FILE = os.getenv("DATABASE_FILE", "data/users.db")
-DEFAULT_IMAGE_MODEL = "gemini-nano-banana-2.1"
+DEFAULT_IMAGE_MODEL = "gemini-nano-banana-3"
 ENCRYPTED_CREDENTIAL_PREFIX = "fernet:v1:"
 
 

@@ -204,6 +204,11 @@ EXTENDED_RATIOS = ["1:1", "1:4", "1:8", "2:3", "3:2", "3:4", "4:1", "4:3", "4:5"
 LEGACY_IMAGE_MODEL = "gemini-2.5-flash-image"
 MODEL_CAPABILITIES = {
     DEFAULT_IMAGE_MODEL: {
+        "name": "Nano Banana 3", "sizes": ["1K", "2K", "4K", "8K"], "ratios": EXTENDED_RATIOS,
+        "max_references": 14, "thinking_levels": ["minimal", "medium", "high"],
+        "default_thinking_level": "medium",
+    },
+    "gemini-nano-banana-2.1": {
         "name": "Nano Banana 2.1", "sizes": ["1K", "2K", "4K"], "ratios": EXTENDED_RATIOS,
         "max_references": 14, "thinking_levels": ["minimal", "medium", "high"],
         "default_thinking_level": "medium",
@@ -238,12 +243,12 @@ THINKING_LEVEL_ENUMS = {
     "medium": types.ThinkingLevel.MEDIUM,
     "high": types.ThinkingLevel.HIGH,
 }
-DEFAULT_PRICES = {"512": 1, "1K": 1, "2K": 2, "4K": 4}
+DEFAULT_PRICES = {"512": 1, "1K": 1, "2K": 2, "4K": 4, "8K": 12}
 MAX_PROMPT_LENGTH = 100000  # 支持长提示词
 MAX_REFERENCE_IMAGES = 14
 MAX_REFERENCE_IMAGE_BYTES = int(os.getenv("MAX_REFERENCE_IMAGE_BYTES", 10 * 1024 * 1024))
 MAX_REFERENCE_TOTAL_BYTES = int(os.getenv("MAX_REFERENCE_TOTAL_BYTES", 35 * 1024 * 1024))
-MAX_REFERENCE_PIXELS = int(os.getenv("MAX_REFERENCE_PIXELS", 40_000_000))
+MAX_REFERENCE_PIXELS = int(os.getenv("MAX_REFERENCE_PIXELS", 70_000_000))
 GENERATION_CHARGE_TTL_SECONDS = max(
     600, int(os.getenv("GENERATION_CHARGE_TTL_SECONDS", "900"))
 )
@@ -255,7 +260,10 @@ IMAGE_FORMATS = {
     "ICO": ("image/x-icon", ".ico"),
 }
 PIL_ALLOWED_FORMATS = tuple(IMAGE_FORMATS)
-ALLOWED_IMAGE_EXTENSIONS = {extension for _, extension in IMAGE_FORMATS.values()} | {".jpeg"}
+EXTENSION_MIME_TYPES = {
+    extension: mime_type for mime_type, extension in IMAGE_FORMATS.values()
+} | {".jpeg": "image/jpeg"}
+ALLOWED_IMAGE_EXTENSIONS = set(EXTENSION_MIME_TYPES)
 
 
 def _harden_private_path(path, mode):
@@ -317,7 +325,8 @@ def _validate_custom_base_url(base_url):
 
 def _build_genai_client(provider, api_key, custom_base_url=None):
     """根据 provider 类型构建 genai.Client 实例"""
-    http_options = types.HttpOptions(timeout=300000)  # 300秒超时
+    # google-genai 3.x 默认切换为 v1，而 Nano Banana 3 的 8K 输出与原生透明背景要求 v1beta。
+    http_options = types.HttpOptions(timeout=300000, api_version="v1beta")  # 300秒超时
 
     if provider == 'custom':
         validation_error = _validate_custom_base_url(custom_base_url)
@@ -331,7 +340,9 @@ def _build_genai_client(provider, api_key, custom_base_url=None):
         if endpoint.port:
             safe_origin += f":{endpoint.port}"
         logger.info("使用自定义 API 端点: %s", safe_origin)
-        http_options = types.HttpOptions(timeout=300000, base_url=custom_base_url)
+        http_options = types.HttpOptions(
+            timeout=300000, api_version="v1beta", base_url=custom_base_url
+        )
         return genai.Client(api_key=api_key, http_options=http_options)
     else:  # google_ai（默认）
         logger.info("使用 Google AI Studio 模式")
@@ -645,36 +656,51 @@ def _detect_image_type(source):
 
 def create_thumbnail(image_path, thumbnail_filename, max_size=400, quality=60):
     """
-    创建缩略图用于预览加载
+    创建缩略图用于预览加载；含透明像素的图片保存为 WEBP 以保留透明背景，其余保存为 JPEG。
     Args:
         image_path: 原始图片路径
-        thumbnail_filename: 缩略图文件名
+        thumbnail_filename: 缩略图基准文件名
         max_size: 缩略图最大边长（像素）
-        quality: JPEG压缩质量 (1-100)
+        quality: 压缩质量 (1-100)
     Returns:
         缩略图的URL路径
     """
-    thumbnail_path = os.path.join(THUMBNAILS_DIR, thumbnail_filename)
+    thumbnail_stem = os.path.splitext(thumbnail_filename)[0]
+    thumbnail_path = None
     try:
         with Image.open(image_path, formats=PIL_ALLOWED_FORMATS) as img:
-            # 转换为RGB模式（如果是RGBA等）
-            if img.mode in ('RGBA', 'P'):
-                img = img.convert('RGB')
-            
+            if img.mode in ("RGBA", "LA", "PA"):
+                has_transparency = img.getchannel("A").getextrema()[0] < 255
+            elif "transparency" in img.info:
+                img = img.convert("RGBA")
+                has_transparency = img.getchannel("A").getextrema()[0] < 255
+            else:
+                has_transparency = False
+
+            target_mode = "RGBA" if has_transparency else "RGB"
+            if img.mode != target_mode:
+                img = img.convert(target_mode)
+
             # 计算缩放比例，保持宽高比
             ratio = min(max_size / img.width, max_size / img.height)
             if ratio < 1:  # 只有图片比max_size大时才缩小
-                new_size = (int(img.width * ratio), int(img.height * ratio))
+                new_size = (max(1, int(img.width * ratio)), max(1, int(img.height * ratio)))
                 img = img.resize(new_size, Image.Resampling.LANCZOS)
-            
-            # 保存为JPEG格式以获得更好的压缩
-            img.save(thumbnail_path, 'JPEG', quality=quality, optimize=True)
+
+            if has_transparency:
+                final_filename = f"{thumbnail_stem}.webp"
+                thumbnail_path = os.path.join(THUMBNAILS_DIR, final_filename)
+                img.save(thumbnail_path, "WEBP", quality=quality)
+            else:
+                final_filename = f"{thumbnail_stem}.jpg"
+                thumbnail_path = os.path.join(THUMBNAILS_DIR, final_filename)
+                img.save(thumbnail_path, "JPEG", quality=quality, optimize=True)
             _harden_private_path(thumbnail_path, 0o600)
-            
-            return f"/static/thumbnails/{thumbnail_filename}"
+
+            return f"/static/thumbnails/{final_filename}"
     except Exception as e:
         try:
-            if os.path.exists(thumbnail_path):
+            if thumbnail_path and os.path.exists(thumbnail_path):
                 os.remove(thumbnail_path)
         except OSError as cleanup_error:
             logger.warning(f"清理未完成的缩略图失败 {thumbnail_path}: {cleanup_error}")
@@ -1297,7 +1323,9 @@ def _process_gemini_response(response, session_id):
                 thumbnail_filename = f"thumb_{image_stem}.jpg"
                 result_thumbnail = create_thumbnail(image_path, thumbnail_filename)
                 if result_thumbnail:
-                    created_files.append(os.path.join(THUMBNAILS_DIR, thumbnail_filename))
+                    created_files.append(
+                        os.path.join(THUMBNAILS_DIR, os.path.basename(result_thumbnail))
+                    )
                 saved_part = {"image": True}
             else:
                 continue
@@ -1696,7 +1724,9 @@ def _serve_protected_media(directory, filename, media_type):
             download_name=os.path.splitext(safe_filename)[0] + extension,
         )
     else:
-        response = send_from_directory(directory, safe_filename)
+        response = send_from_directory(
+            directory, safe_filename, mimetype=EXTENSION_MIME_TYPES[file_ext]
+        )
     response.headers["Cache-Control"] = "private, max-age=3600"
     return response
 

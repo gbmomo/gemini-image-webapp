@@ -53,16 +53,17 @@ The backend validates each model's thinking levels, resolutions, aspect ratios, 
 
 | Model ID | Display name | Resolutions | Thinking levels | Max references | Aspect ratios |
 |---|---|---:|---|---:|---|
-| `gemini-nano-banana-2.1` | Nano Banana 2.1 (default) | 1K, 2K, 4K | `minimal`, `medium` (default), `high` | 14 | Common ratios plus 1:4, 1:8, 4:1, and 8:1 |
+| `gemini-nano-banana-3` | Nano Banana 3 (default) | 1K, 2K, 4K, 8K | `minimal`, `medium` (default), `high` | 14 | Common ratios plus 1:4, 1:8, 4:1, and 8:1 |
+| `gemini-nano-banana-2.1` | Nano Banana 2.1 | 1K, 2K, 4K | `minimal`, `medium` (default), `high` | 14 | Common ratios plus 1:4, 1:8, 4:1, and 8:1 |
 | `gemini-3.1-flash-lite-image` | Nano Banana 2 Lite | 1K | `minimal`, `high` | 14 | Common ratios |
 | `gemini-3.1-flash-image` | Nano Banana 2 | 512, 1K, 2K, 4K | `minimal`, `high` | 14 | Common ratios plus 1:4, 1:8, 4:1, and 8:1 |
 | `gemini-3-pro-image` | Nano Banana Pro | 1K, 2K, 4K | Automatic, not adjustable | 14 | Common ratios |
 
 Common ratios are `1:1`, `2:3`, `3:2`, `3:4`, `4:3`, `4:5`, `5:4`, `9:16`, `16:9`, and `21:9`.
 
-A new conversation starts with the configured default model, `1K`, and `1:1`. With no model configured, it starts with Nano Banana 2.1. The `auto` ratio remains available for historical conversations. The original Nano Banana (`gemini-2.5-flash-image`) remains available to conversations already locked to it.
+A new conversation starts with the configured default model, `1K`, and `1:1`. With no model configured, it starts with Nano Banana 3. The `auto` ratio remains available for historical conversations. The original Nano Banana (`gemini-2.5-flash-image`) remains available to conversations already locked to it.
 
-Reference images may be PNG, JPEG, GIF, WEBP, or ICO. Default limits are 10 MiB per image, 35 MiB total per request, and 40 million pixels per image. Prompts may contain up to 100,000 characters. The byte and pixel limits are configurable through environment variables. If an API response contains multiple images, the current implementation keeps only the first, stores it as PNG, and creates a JPEG thumbnail.
+Reference images may be PNG, JPEG, GIF, WEBP, or ICO. Default limits are 10 MiB per image, 35 MiB total per request, and 70 million pixels per image. Prompts may contain up to 100,000 characters. The byte and pixel limits are configurable through environment variables. If an API response contains multiple images, the current implementation keeps only the first in its returned format (such as JPEG or native transparent PNG), generating a WEBP thumbnail when transparency is present and a JPEG thumbnail otherwise.
 
 ## Credits and Charging
 
@@ -74,6 +75,7 @@ The following defaults apply until an administrator saves custom prices:
 | 1K | 1 |
 | 2K | 2 |
 | 4K | 4 |
+| 8K | 12 |
 
 Administrators can set a separate price from `0` to `100000` credits for every supported model/resolution pair. A zero price makes that combination free for regular users.
 
@@ -155,7 +157,7 @@ API settings saved in the admin dashboard take precedence as a group over `GEMIN
 | `CREDENTIAL_ENCRYPTION_KEY` | none | Independent Fernet key required when API/SMTP credentials are stored from the dashboard |
 | `GEMINI_API_KEY` | empty | Gemini API key; may instead be saved in the admin dashboard |
 | `GEMINI_API_BASE_URL` | empty | Custom compatible endpoint; enables the `custom` provider in environment mode |
-| `DEFAULT_MODEL` | `gemini-nano-banana-2.1` | Default model from the model table above |
+| `DEFAULT_MODEL` | `gemini-nano-banana-3` | Default model from the model table above |
 | `FLASK_ENV` | `development` | `production` forces HTTPS and enables production security headers |
 | `FLASK_DEBUG` | `False` | Flask debug mode; keep disabled in production |
 
@@ -183,7 +185,7 @@ API settings saved in the admin dashboard take precedence as a group over `GEMIN
 | `MAX_REQUEST_BYTES` | `52428800` | HTTP request limit, 50 MiB by default |
 | `MAX_REFERENCE_IMAGE_BYTES` | `10485760` | Per-reference limit, 10 MiB by default |
 | `MAX_REFERENCE_TOTAL_BYTES` | `36700160` | Total reference limit per request, 35 MiB by default |
-| `MAX_REFERENCE_PIXELS` | `40000000` | Maximum pixels per reference image |
+| `MAX_REFERENCE_PIXELS` | `70000000` | Maximum pixels per reference image |
 | `GENERATION_CHARGE_TTL_SECONDS` | `900` | Recovery window for pending charges; code enforces at least 600 seconds |
 | `GENERATION_LOCK_TIMEOUT` | `330` | Wait time for the per-conversation generation lock, in seconds |
 | `DISABLE_BACKGROUND_TASKS` | `false` | `true` disables the in-app cleanup thread |

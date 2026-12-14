@@ -2,7 +2,7 @@
  * Gemini 图像生成器 - 前端逻辑
  */
 
-const FALLBACK_DEFAULT_MODEL = 'gemini-nano-banana-2.1';
+const FALLBACK_DEFAULT_MODEL = 'gemini-nano-banana-3';
 
 // 状态管理
 const state = {
@@ -27,7 +27,8 @@ const state = {
 // 服务端暂时不可用时仍可渲染可选项；正常情况下价格和能力始终以 /api/models 为准。
 const EXTENDED_RATIOS = ['1:1', '1:4', '1:8', '2:3', '3:2', '3:4', '4:1', '4:3', '4:5', '5:4', '8:1', '9:16', '16:9', '21:9'];
 const FALLBACK_MODELS = [
-    { id: FALLBACK_DEFAULT_MODEL, name: 'Nano Banana 2.1', sizes: [{ id: '1K', credits: 1 }, { id: '2K', credits: 2 }, { id: '4K', credits: 4 }], ratios: EXTENDED_RATIOS, max_references: 14, thinking_levels: ['minimal', 'medium', 'high'], default_thinking_level: 'medium' },
+    { id: FALLBACK_DEFAULT_MODEL, name: 'Nano Banana 3', sizes: [{ id: '1K', credits: 1 }, { id: '2K', credits: 2 }, { id: '4K', credits: 4 }, { id: '8K', credits: 12 }], ratios: EXTENDED_RATIOS, max_references: 14, thinking_levels: ['minimal', 'medium', 'high'], default_thinking_level: 'medium' },
+    { id: 'gemini-nano-banana-2.1', name: 'Nano Banana 2.1', sizes: [{ id: '1K', credits: 1 }, { id: '2K', credits: 2 }, { id: '4K', credits: 4 }], ratios: EXTENDED_RATIOS, max_references: 14, thinking_levels: ['minimal', 'medium', 'high'], default_thinking_level: 'medium' },
     { id: 'gemini-3.1-flash-lite-image', name: 'Nano Banana 2 Lite', sizes: [{ id: '1K', credits: 1 }], ratios: ['1:1', '2:3', '3:2', '3:4', '4:3', '4:5', '5:4', '9:16', '16:9', '21:9'], max_references: 14, thinking_levels: ['minimal', 'high'], default_thinking_level: 'minimal' },
     { id: 'gemini-3.1-flash-image', name: 'Nano Banana 2', sizes: [{ id: '512', credits: 1 }, { id: '1K', credits: 1 }, { id: '2K', credits: 2 }, { id: '4K', credits: 4 }], ratios: EXTENDED_RATIOS, max_references: 14, thinking_levels: ['minimal', 'high'], default_thinking_level: 'minimal' },
     { id: 'gemini-3-pro-image', name: 'Nano Banana Pro', sizes: [{ id: '1K', credits: 1 }, { id: '2K', credits: 2 }, { id: '4K', credits: 4 }], ratios: ['1:1', '2:3', '3:2', '3:4', '4:3', '4:5', '5:4', '9:16', '16:9', '21:9'], max_references: 14, thinking_levels: [], default_thinking_level: null }

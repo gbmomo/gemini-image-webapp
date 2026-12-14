@@ -3355,3 +3355,12 @@ body.admin-page {
 .model-config-error {
     color: var(--error);
 }
+
+/* 透明背景图片（PNG/WEBP）棋盘格衬底；不透明图片会完全遮盖该背景 */
+.chat-image,
+.chat-ref-image,
+.preview-item img,
+.viewer-image,
+.image-modal .modal-content img {
+    background: repeating-conic-gradient(#2a283d 0% 25%, #1d1c2b 0% 50%) 0 0 / 16px 16px;
+}
